@@ -1,0 +1,150 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OnlyNyans • Two-phone test</title>
+<style>
+:root{color-scheme:dark;font-family:system-ui;background:#111c25;color:#f4f7fa}
+main{max-width:34rem;margin:2rem auto;padding:0 1rem}
+h1{margin:.25em 0} label{display:block;margin-top:1em}
+textarea,button{font:inherit}textarea{width:100%;box-sizing:border-box;margin:.35em 0;padding:.5em;resize:vertical}
+button{min-height:44px;margin:.15em;padding:.5em .8em;cursor:pointer}
+button:disabled{cursor:default} #total{font-size:3rem;display:block;} #status{min-height:2.5em;color:#b5e9e5}
+small{display:block;color:#c3cdd5} section{border-top:1px solid #455868;margin-top:1em;padding-top:1em}
+</style>
+<main>
+<small>ONLYNYANS / PLAYTEST</small>
+<h1>Two phones, one counter</h1>
+<p>On the same Wi-Fi, one player starts and shares an offer. The other pastes it, taps Join, and shares the answer back. The starter pastes that answer and taps Connect.</p>
+<p id="status" role="status">Not connected.</p>
+<section aria-label="Pair phones">
+<button id="start">Start: make offer</button><button id="join">Join: make answer</button><button id="connect" disabled>Connect</button>
+<label for="incoming">Paste the other player's code</label>
+<textarea id="incoming" rows="2" spellcheck="false" autocomplete="off" autocapitalize="off"></textarea>
+<label for="outgoing">Share this code with your player only</label>
+<textarea id="outgoing" rows="2" readonly></textarea>
+<button id="copy" disabled>Copy code</button><button id="reset">Start over</button>
+</section>
+<section aria-label="Shared counter">
+<output id="total" aria-live="polite">0</output>
+<button id="plus" disabled>+1</button>
+<small>No game server or relay. Guest Wi-Fi may block direct connections.</small>
+</section>
+</main>
+<script>
+'use strict';
+const el = id => document.getElementById(id);
+const status = message => { el('status').textContent = message; };
+let peer, channel, role, count = 0, busy = false;
+const show = n => { count = n; el('total').textContent = String(n); };
+const send = message => channel.send(JSON.stringify(message));
+function updateButtons() {
+  el('start').disabled = busy || !!peer;
+  el('join').disabled = busy || !!peer;
+  el('connect').disabled = busy || role !== 'host' || peer.signalingState !== 'have-local-offer';
+  el('copy').disabled = !el('outgoing').value;
+  el('plus').disabled = channel?.readyState !== 'open';
+}
+function closePeer() {
+  const oldChannel = channel, oldPeer = peer;
+  channel = peer = role = undefined;
+  oldChannel?.close(); oldPeer?.close();
+  el('outgoing').value = ''; show(0);
+}
+function bind(dataChannel) {
+  channel = dataChannel;
+  dataChannel.onopen = () => {
+    if (channel !== dataChannel) return;
+    status('Connected! Try +1 on both phones.'); updateButtons();
+    if (role === 'host') send({count});
+  };
+  dataChannel.onclose = () => {
+    if (channel !== dataChannel) return;
+    status('Disconnected. Start over on both phones.'); updateButtons();
+  };
+  dataChannel.onmessage = e => {
+    if (channel !== dataChannel || typeof e.data !== 'string' || e.data.length > 128) return;
+    let message;
+    try { message = JSON.parse(e.data); } catch { return; }
+    if (role === 'host' && message?.increment === true) increment();
+    if (role === 'guest' && Number.isSafeInteger(message?.count) && message.count >= count) show(message.count);
+  };
+}
+function createPeer(as) {
+  role = as;
+  const p = new RTCPeerConnection({iceServers: []});
+  peer = p;
+  p.onconnectionstatechange = () => {
+    if (peer !== p) return;
+    if (p.connectionState === 'failed') status('Could not connect. Try the same non-guest Wi-Fi, then start over.');
+    if (p.connectionState === 'disconnected') status('Connection interrupted.');
+    if (p.connectionState === 'connected' && channel?.readyState === 'open') status('Connected! Try +1 on both phones.');
+    updateButtons();
+  };
+  return p;
+}
+async function gather(p) {
+  if (p.iceGatheringState === 'complete') return;
+  await new Promise((resolve, reject) => {
+    const cleanup = () => { clearTimeout(timer); p.removeEventListener('icegatheringstatechange', check); };
+    const check = () => { if (p.iceGatheringState === 'complete') { cleanup(); resolve(); } };
+    const timer = setTimeout(() => { cleanup(); reject(new Error('Connection code timed out. Try again.')); }, 12000);
+    p.addEventListener('icegatheringstatechange', check); check();
+  });
+}
+function readCode(expected) {
+  const input = el('incoming').value.trim();
+  let code;
+  try { if (input.length <= 65000) code = JSON.parse(input); } catch {}
+  if (code?.type !== expected || typeof code.sdp !== 'string' || !code.sdp.startsWith('v=0'))
+    throw new Error('Paste a complete ' + expected + ' code first.');
+  return {type: code.type, sdp: code.sdp};
+}
+function share(p) {
+  const {type, sdp} = p.localDescription;
+  el('outgoing').value = JSON.stringify({type, sdp});
+}
+async function run(action, retainOnError = false) {
+  if (busy) return;
+  busy = true; updateButtons();
+  try { await action(); }
+  catch (e) {
+    if (!retainOnError) closePeer();
+    status(e instanceof Error ? e.message : 'Pairing failed.');
+  }
+  finally { busy = false; updateButtons(); }
+}
+el('start').onclick = () => run(async () => {
+  status('Preparing an offer…');
+  const p = createPeer('host');
+  bind(p.createDataChannel('counter'));
+  await p.setLocalDescription(await p.createOffer());
+  await gather(p); share(p);
+  status('Offer ready. Share it, then paste the answer and tap Connect.');
+});
+el('join').onclick = () => run(async () => {
+  const offer = readCode('offer');
+  status('Preparing an answer…');
+  const p = createPeer('guest');
+  p.ondatachannel = e => { if (peer === p) bind(e.channel); };
+  await p.setRemoteDescription(offer);
+  await p.setLocalDescription(await p.createAnswer());
+  await gather(p); share(p);
+  status('Answer ready. Send it back to the starter.');
+});
+el('connect').onclick = () => run(async () => {
+  const answer = readCode('answer');
+  status('Connecting…'); await peer.setRemoteDescription(answer);
+}, true);
+el('copy').onclick = async () => {
+  try { await navigator.clipboard.writeText(el('outgoing').value); status('Code copied. Share it with your player.'); }
+  catch { el('outgoing').focus(); el('outgoing').select(); status('Copy the selected code manually.'); }
+};
+el('reset').onclick = () => location.reload();
+function increment() { show(count + 1); send({count}); }
+el('plus').onclick = () => {
+  if (channel?.readyState !== 'open') return;
+  if (role === 'host') increment(); else send({increment:true});
+};
+</script>
+</html>
