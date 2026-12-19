@@ -1,0 +1,211 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="description" content="A small two-player research-sub dice game from OnlyNyans.">
+<title>OnlyNyans | Purriscope</title>
+<style>
+:root{color-scheme:dark;--bg:#0a1723;--panel:#122839;--line:#305066;--text:#eff8f8;--muted:#b5cad5;--mint:#85efc4;--pink:#ffc2d8}
+*{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at top,#194657,var(--bg) 65%);color:var(--text);font:16px/1.5 system-ui,sans-serif;min-height:100vh}
+main{max-width:45rem;margin:auto;padding:1.2rem 1rem 2rem} header{padding:.7rem .1rem 1rem}
+small,.hint{color:var(--muted)} h1,h2,h3,p{margin:.35rem 0 .65rem}h1{font-size:clamp(2.5rem,10vw,4rem);line-height:1;letter-spacing:-.055em}
+h2{font-size:1.3rem} h3{font-size:1.07rem} .brand{color:var(--mint);font-weight:700;letter-spacing:.14em;font-size:.75rem} .panel{padding:1rem;background:var(--panel);border:1px solid var(--line);border-radius:1rem;margin-bottom:.85rem}
+.crew{display:flex;gap:.6rem;flex-wrap:wrap}.crew span{border:1px solid var(--line);border-radius:2rem;padding:.24rem .65rem;color:var(--pink);font-size:.88rem}
+button,select,textarea{font:inherit}button,select{min-height:44px;border:1px solid var(--line);border-radius:.6rem;padding:.4rem .7rem;background:#18364b;color:var(--text)}
+button{cursor:pointer}button:disabled{opacity:.5;cursor:default}button.primary{background:var(--mint);color:#092521;font-weight:750}button:focus-visible,select:focus-visible,textarea:focus-visible{outline:2px solid var(--pink);outline-offset:2px}textarea{display:block;width:100%;padding:.5rem;margin:.25rem 0 .55rem;border-radius:.5rem}
+.actions,.stats{display:flex;gap:.5rem;flex-wrap:wrap}.stats{display:grid;grid-template-columns:repeat(3,1fr);margin:.6rem 0}.stats div{background:var(--bg);padding:.45rem;border-radius:.55rem;text-align:center}.stats strong{display:block;color:var(--mint);font-size:1.2rem}.slots{display:grid;grid-template-columns:1fr 1fr;gap:.6rem;margin:.7rem 0}.slots label{display:grid;gap:.25rem}.dice{font-size:2rem;letter-spacing:.18em;line-height:1.2;color:var(--pink)}.hint{font-size:.88rem}a{color:var(--mint)}[hidden]{display:none!important}
+</style></head><body><main>
+<header><div class="brand">ONLYNYANS • DEEP SEA LAB</div><h1>Purriscope</h1><p>Two catgirl researchers, one tiny sub. Scan the reef and make it home in six rounds.</p>
+<div class="crew"><span>🐾 Nori / Navigation</span><span>🐾 Miso / Engineering</span></div></header>
+<section class="panel" id="setup"><h2>Launch the sub</h2><p class="hint">Try a handoff on one phone, or pair two phones on the same Wi-Fi without a game server.</p>
+<div class="actions"><button id="local" class="primary">Pass &amp; play</button><button id="start">Host on this phone</button><button id="join">Join with offer</button></div>
+<details id="pair"><summary>Two-phone pairing</summary><p class="hint">Host shares an offer. Guest pastes it and taps Join with offer. Guest shares the answer back. Host pastes it and taps Connect.</p>
+<label for="incoming">Paste your partner’s code</label><textarea id="incoming" rows="2" spellcheck="false" autocomplete="off" autocapitalize="off"></textarea>
+<label for="outgoing">Your code to share privately</label><textarea id="outgoing" rows="2" readonly></textarea>
+<div class="actions"><button id="copy" disabled>Copy code</button><button id="connect" disabled>Connect</button></div></details>
+</section>
+<p id="status" class="hint" role="status"></p>
+<section class="panel" id="handoff" hidden><h2 id="handoffTitle"></h2><p>Hand over the phone before revealing the dice.</p><button class="primary" id="reveal">Reveal my dice</button></section>
+<section class="panel" id="board" hidden>
+<h2 id="zone"></h2><div class="stats"><div><strong id="round"></strong>Round</div><div><strong id="hull"></strong>Hull</div><div><strong id="samples"></strong>Samples</div></div>
+<p id="targets"></p><p id="ending" role="status" hidden></p>
+<div id="turn"><h3 id="role"></h3><div id="dice" class="dice"></div>
+<p id="lockStatus" class="hint" aria-live="polite"></p>
+<div id="choices"><div class="slots"><label><span id="slot"></span><select id="control"></select></label><label>Sonar die<select id="sonar"></select></label></div>
+<button class="primary" id="lock" disabled>Lock dice</button></div></div>
+<details id="log"><summary>Mission log</summary><ol id="events"></ol></details>
+</section>
+<details class="panel"><summary>Mission briefing</summary><p>Each round you roll three private dice. Put one on your own controls and a different one on shared sonar. Keep the third unused. A control die within 1 of its target is good. Each miss costs one hull. Add both sonar dice to see if you collect a sample.</p><p>Win with four samples, hull remaining, and both controls good on round six. For the best co-op tension, plan before revealing dice and don’t call out your exact rolls.</p></details>
+<div class="actions"><button id="reset" hidden>Start over</button><a href="/">OnlyNyans home</a></div>
+</main>
+<script>
+const TIDES=[
+  {heading:3,thrust:4,scan:6,zone:'Moonpool'},
+  {heading:4,thrust:3,scan:7,zone:'Kelp shelf'},
+  {heading:2,thrust:5,scan:6,zone:'Glass sponge reef'},
+  {heading:5,thrust:2,scan:7,zone:'Twilight trench'},
+  {heading:4,thrust:3,scan:7,zone:'Mothlight ridge'},
+  {heading:3,thrust:4,scan:6,zone:'Dock approach'}
+];
+function newMission(roll=()=>1+Math.floor(Math.random()*6)){
+  const hands=()=>Array.from({length:2},()=>Array.from({length:3},roll));
+  const state={round:0,hull:5,samples:0,dice:hands(),locks:[null,null],log:[],end:null};
+  return {view(seat){
+    return {round:state.round,hull:state.hull,samples:state.samples,dice:[...state.dice[seat]],
+      locked:state.locks.map(Boolean),log:[...state.log],end:state.end};
+  }, commit(seat,round,control,sonar){
+    if(![0,1].includes(seat)||state.end||state.locks[seat]||state.round!==round||
+      ![0,1,2].includes(control)||![0,1,2].includes(sonar)||control===sonar)return false;
+    state.locks[seat]=[state.dice[seat][control],state.dice[seat][sonar]];
+    if(!state.locks.every(Boolean))return true;
+    const [[heading,sonarA],[thrust,sonarB]]=state.locks, t=TIDES[state.round];
+    const off=Number(Math.abs(heading-t.heading)>1)+Number(Math.abs(thrust-t.thrust)>1);
+    const sample=sonarA+sonarB>=t.scan;
+    state.hull=Math.max(0,state.hull-off);state.samples+=Number(sample);
+    state.log.unshift(t.zone+': heading '+heading+', thrust '+thrust+', sonar '+(sonarA+sonarB)+
+      (sample?' • sample logged':' • no sample')+(off?' • hull −'+off:' • hull steady'));
+    if(!state.hull)state.end='Hull alarm. Nori and Miso called off the mission safely.';
+    else if(state.round===5)state.end=off?'Docking aborted. The final heading and thrust both need to be on target.':
+      state.samples<4?'Docked safely, but the lab needed four samples.':'Mission complete! Sub docked, samples secured. Nya!';
+    else {state.round++;state.locks=[null,null];state.dice=hands();}
+    return true;
+  }};
+}
+</script>
+<script>
+'use strict';
+const el=id=>document.getElementById(id), say=t=>{el('status').textContent=t;};
+const names=['Nori • Navigation','Miso • Engineering'], slots=['Heading die','Thrust die'];
+let peer,channel,mode,mission,view,seat=0,turn=0,busy=false,pending=false,selectionKey='';
+const open=()=>channel?.readyState==='open';
+const send=m=>{if(open())channel.send(JSON.stringify(m));};
+function buttons(){
+  for(const id of ['local','start','join'])el(id).disabled=busy||!!peer||mode==='local';
+  el('connect').disabled=busy||mode!=='host'||peer?.signalingState!=='have-local-offer';
+  el('copy').disabled=!el('outgoing').value;
+  el('reset').hidden=!mode;
+}
+function updateLock(){
+  const a=el('control').value,b=el('sonar').value;
+  el('lock').disabled=!view||pending||a===''||b===''||a===b||view.locked[seat]||
+    !!view.end||(mode!=='local'&&!open());
+}
+function render(next){
+  view=next;pending=false;
+  const t=TIDES[view.round];
+  el('board').hidden=false;el('handoff').hidden=true;el('setup').hidden=true;buttons();
+  el('zone').textContent=t.zone;
+  el('round').textContent=(view.round+1)+' / 6';el('hull').textContent=view.hull+' / 5';
+  el('samples').textContent=view.samples+' / 4';
+  el('targets').textContent='Targets: heading '+t.heading+' ±1 • thrust '+t.thrust+' ±1 • sonar total '+t.scan+'+';
+  el('role').textContent=names[seat];el('slot').textContent=slots[seat];
+  el('dice').textContent=view.dice.map(n=>'⚀⚁⚂⚃⚄⚅'[n-1]??n).join(' ');
+  el('dice').setAttribute('aria-label','Dice: '+view.dice.join(', '));
+  el('ending').hidden=!view.end;el('ending').textContent=view.end??'';
+  el('turn').hidden=!!view.end;
+  el('lockStatus').textContent=view.locked[seat]?'Locked. Waiting for your partner.':
+    view.locked[1-seat]?'Your partner is locked.':'Pick two different dice.';
+  el('choices').hidden=!!view.locked[seat];
+  el('log').hidden=!view.log.length;
+  el('events').replaceChildren(...view.log.map(line=>{const li=document.createElement('li');li.textContent=line;return li;}));
+  const key=seat+':'+view.round;
+  if(key!==selectionKey){
+    selectionKey=key;
+    for(const id of ['control','sonar']){
+      const options=[new Option('Choose die',''),...view.dice.map((n,i)=>new Option((i+1)+': rolled '+n,String(i)))];
+      el(id).replaceChildren(...options);el(id).value='';
+    }
+  }
+  updateLock();
+}
+function handoff(){
+  el('setup').hidden=true;el('board').hidden=true;
+  el('handoffTitle').textContent='Pass to '+names[turn];
+  el('handoff').hidden=false;buttons();
+}
+function sync(){
+  render(mission.view(0));send({kind:'state',view:mission.view(1)});
+}
+function isView(v){
+  return v&&Number.isInteger(v.round)&&v.round>=0&&v.round<6&&Array.isArray(v.dice)&&v.dice.length===3&&
+    v.dice.every(n=>Number.isInteger(n)&&n>=1&&n<=6)&&Array.isArray(v.locked)&&v.locked.length===2&&
+    v.locked.every(x=>typeof x==='boolean')&&Number.isInteger(v.hull)&&Number.isInteger(v.samples)&&
+    Array.isArray(v.log)&&v.log.length<=6&&v.log.every(x=>typeof x==='string'&&x.length<250)&&
+    (v.end===null||typeof v.end==='string'&&v.end.length<250);
+}
+function wire(dc){
+  channel=dc;
+  dc.onopen=()=>{say('Connected directly.');if(mode==='host'){mission=newMission();sync();}else say('Connected. Waiting for the host’s mission…');};
+  dc.onclose=()=>{say('Disconnected. Start over on both phones.');updateLock();};
+  dc.onmessage=e=>{
+    if(typeof e.data!=='string'||e.data.length>6000)return;
+    let m;try{m=JSON.parse(e.data);}catch{return;}
+    if(mode==='host'&&mission&&m?.kind==='pick'){
+      mission.commit(1,m.round,m.control,m.sonar);sync();
+    }else if(mode==='guest'&&m?.kind==='state'&&isView(m.view))render(m.view);
+  };
+}
+function makePeer(as){
+  if(!window.RTCPeerConnection)throw Error('WebRTC is not available in this browser. Try pass & play.');
+  mode=as;seat=as==='host'?0:1;peer=new RTCPeerConnection({iceServers:[]});
+  peer.onconnectionstatechange=()=>{
+    if(peer.connectionState==='failed')say('Could not pair. Try non-guest Wi-Fi or pass & play.');
+    if(peer.connectionState==='disconnected')say('Connection interrupted.');
+    updateLock();
+  };
+  return peer;
+}
+async function gather(p){
+  if(p.iceGatheringState==='complete')return;
+  await new Promise((ok,no)=>{
+    function done(){clearTimeout(timer);p.removeEventListener('icegatheringstatechange',check);}
+    function check(){if(p.iceGatheringState==='complete'){done();ok();}}
+    const timer=setTimeout(()=>{done();no(Error('Pairing code timed out. Try again.'));},12000);
+    p.addEventListener('icegatheringstatechange',check);check();
+  });
+}
+function readCode(type){
+  let x;const raw=el('incoming').value.trim();
+  try{if(raw.length<=65000)x=JSON.parse(raw);}catch{}
+  if(x?.type!==type||typeof x.sdp!=='string'||!x.sdp.startsWith('v=0'))
+    throw Error('Paste a complete '+type+' first.');
+  return {type,sdp:x.sdp};
+}
+async function expose(p){
+  await gather(p);
+  const {type,sdp}=p.localDescription;
+  el('outgoing').value=JSON.stringify({type,sdp});
+}
+async function run(work,keep=false){
+  if(busy)return;busy=true;buttons();
+  try{await work();}
+  catch(e){if(!keep){peer?.close();peer=channel=mode=null;el('outgoing').value='';}say(e.message||'Pairing failed.');}
+  finally{busy=false;buttons();}
+}
+el('local').onclick=()=>{mode='local';mission=newMission();turn=0;handoff();};
+el('reveal').onclick=()=>{seat=turn;render(mission.view(seat));};
+el('reset').onclick=()=>location.reload();
+el('control').onchange=el('sonar').onchange=updateLock;
+el('lock').onclick=()=>{
+  if(el('lock').disabled)return;
+  const m={kind:'pick',round:view.round,control:Number(el('control').value),sonar:Number(el('sonar').value)};
+  if(mode==='guest'){pending=true;updateLock();send(m);return;}
+  if(!mission.commit(seat,m.round,m.control,m.sonar))return;
+  if(mode==='host'){sync();return;}
+  const latest=mission.view(seat);
+  if(latest.end){render(latest);return;}
+  turn=1-turn;handoff();
+};
+el('start').onclick=()=>{el('pair').open=true;return run(async()=>{
+  say('Preparing an offer…');const p=makePeer('host');wire(p.createDataChannel('purriscope'));
+  await p.setLocalDescription(await p.createOffer());await expose(p);
+  say('Share the offer, then paste the answer and tap Connect.');
+});};
+el('join').onclick=()=>{el('pair').open=true;return run(async()=>{
+  const offer=readCode('offer');say('Preparing an answer…');const p=makePeer('guest');
+  p.ondatachannel=e=>wire(e.channel);await p.setRemoteDescription(offer);
+  await p.setLocalDescription(await p.createAnswer());await expose(p);
+  say('Send this answer to the host.'); 
+});};
+el('connect').onclick=()=>run(async()=>{const answer=readCode('answer');say('Connecting…');await peer.setRemoteDescription(answer);},true);
+el('copy').onclick=async()=>{try{await navigator.clipboard.writeText(el('outgoing').value);say('Code copied. Share it with your partner.');}catch{el('outgoing').focus();el('outgoing').select();say('Select and copy the code manually.');}};
+buttons();
+</script></body></html>
