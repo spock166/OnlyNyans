@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="theme-color" content="#211828"><title>OnlyNyans Daily</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#211828;color:#faeef4;font:16px system-ui,sans-serif}main{max-width:540px;margin:auto;padding:24px 10px 40px}header,p,details,nav,.controls,#status,#shareBox{margin-inline:6px}.brand{font-size:.78rem;letter-spacing:.15em;color:#ffabc9;font-weight:750}h1{font-size:clamp(2rem,8vw,3.25rem);margin:.15em 0}p,details{color:#ead3e2}details{margin-bottom:18px}summary{cursor:pointer}nav,.controls{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:12px}button,select,input{font:inherit}button,select{border:1px solid #855a7d;border-radius:9px;background:#35273e;color:#fff;padding:9px 10px;min-height:42px;cursor:pointer}button[aria-pressed=true],#check{background:#ffb4d1;color:#2b1729;border-color:#ffb4d1;font-weight:bold}button:focus-visible,select:focus-visible,summary:focus-visible{outline:3px solid #ffe985;outline-offset:2px}#board{display:grid;grid-template-columns:clamp(42px,13vw,66px) repeat(10,minmax(0,1fr));gap:1px;background:#6e526e;border:1px solid #6e526e;border-radius:8px;padding:2px;overflow:hidden;touch-action:manipulation;user-select:none}.clue{background:#35273e;color:#fff3f9;font-weight:700;font-size:clamp(10px,3vw,15px);display:flex;align-items:center;justify-content:center}.col{flex-direction:column;justify-content:flex-end;padding:3px 0;min-height:62px;line-height:1.05}.row{text-align:center}.cell{aspect-ratio:1;min-height:0;border:0;border-radius:0;background:#fae8f1;color:#35273e;padding:0;font-weight:bold;font-size:clamp(13px,5vw,22px);line-height:1}.cell:focus-visible{position:relative;outline-offset:-3px;outline-color:#167a85}.cell[data-mark="1"]{background:#a44478}.cell[data-mark="2"]{background:#dfc6de}.divider-right{border-right:2px solid #60455f}.divider-bottom{border-bottom:2px solid #60455f}#status{min-height:1.5em;margin-top:12px}#shareBox input{width:100%;margin-top:8px}a{color:#ffabc9}[hidden]{display:none!important}
+</style></head><body><main>
+<header><div class="brand">ONLYNYANS · PUZZLE CLUB</div><h1>OnlyNyans Daily</h1></header>
+<p id="intro">Seven little mystery pictures. One new puzzle each day, Dec 24–30 (Central time).</p>
+<details><summary>How to play</summary><p>Each clue tells you the lengths of the filled runs in that row or column, in order. Leave at least one empty square between runs. Use × to mark squares you know are empty. Only the filled squares count when you check.</p></details>
+<nav id="dates" hidden><label for="date">Puzzle</label><select id="date"></select></nav>
+<section id="game" hidden aria-label="Daily nonogram">
+<div class="controls" aria-label="Tools"><button id="fill" aria-pressed="true">Fill</button><button id="cross" aria-pressed="false">× Mark</button><button id="erase" aria-pressed="false">Erase</button><button id="check">Check</button></div>
+<div id="board" role="group" aria-label="10 by 10 nonogram"></div>
+<p id="status" role="status"></p>
+<div id="shareBox" hidden><button id="share">Copy solved link</button><input id="copyFallback" aria-label="Share text" readonly hidden></div>
+</section><p><a href="../../nonogram.html">More nonograms</a></p>
+</main><script>
+"use strict";
+const pack={"2026-12-24":"0010100000/0001010000/0111111100/0100000100/0111111100/0011111000/1111111111/0100000010/0100000010/0100000010","2026-12-25":"0001100000/0001110000/0001111000/0001111110/0001111111/0011111111/0111111110/1111111100/1111111000/0111110000","2026-12-26":"0001100000/0001110000/0000100001/0011111011/0111111111/1110110111/1111111111/0111111110/0011111100/0000000000","2026-12-27":"0000000000/0100000010/0110000110/0111011110/1111111111/1111111111/0111011110/0110000110/0100000010/0000000000","2026-12-28":"0010010000/0111111000/0111111010/0010010111/0000000111/0011100010/0111110000/1111111000/1111111000/0111110000","2026-12-29":"0000000000/0000000000/0111101111/1111111111/1001101001/1001101001/1111101111/0111001110/0000000000/0000000000","2026-12-30":"0000000100/0001011100/0011111001/0111111011/1101111111/1111111111/0111111011/0011111001/0001111100/0000000100"};
+const parts=Object.fromEntries(new Intl.DateTimeFormat("en-US",{timeZone:"America/Chicago",year:"numeric",month:"2-digit",day:"2-digit"}).formatToParts(new Date()).map(p=>[p.type,p.value]));
+const today=[parts.year,parts.month,parts.day].join("-");
+const unlocked=Object.keys(pack).filter(k=>k<=today);
+const el=id=>document.getElementById(id);
+const label=k=>new Date(k+"T12:00:00Z").toLocaleDateString("en-US",{month:"short",day:"numeric",timeZone:"America/Chicago"});
+const runs=line=>line.join("").match(/1+/g)?.map(v=>v.length)||[0];
+let date,solution,marks,cells,mode=1;
+const modes=[el("erase"),el("fill"),el("cross")];
+modes.forEach((b,i)=>b.onclick=()=>{mode=i;modes.forEach((x,j)=>x.setAttribute("aria-pressed",String(i===j)));});
+const storeKey=()=> "onlynyans-daily-v1:"+date;
+function solved(){return solution.every((v,i)=>v===Number(marks[i]===1));}
+function renderMark(i){
+ const b=cells[i],v=marks[i];
+ b.dataset.mark=v;b.textContent=v===2?"×":"";
+ b.setAttribute("aria-label","Row "+(Math.floor(i/10)+1)+", column "+(i%10+1)+": "+["blank","filled","marked empty"][v]);
+}
+function update(i,tool){
+ const next=marks[i]===tool?0:tool;
+ if(next===marks[i])return;
+ marks[i]=next;renderMark(i);
+ el("status").textContent="";el("shareBox").hidden=true;el("copyFallback").hidden=true;
+ try{localStorage.setItem(storeKey(),marks.join(""));}catch{}
+}
+function clue(kind,values,divider){
+ const d=document.createElement("div");d.className="clue "+kind+" "+divider;
+ if(kind==="col")for(const n of values){const span=document.createElement("span");span.textContent=n;d.append(span);}
+ else d.textContent=values.join(" ");
+ return d;
+}
+function show(k){
+ date=k;const grid=pack[k].split("/").map(r=>Array.from(r,Number));solution=grid.flat();
+ let saved;try{saved=localStorage.getItem(storeKey());}catch{}
+ marks=/^[012]{100}$/.test(saved||"")?Array.from(saved,Number):Array(100).fill(0);
+ const board=el("board");board.replaceChildren(clue("",[],""));
+ const rows=grid.map(runs),cols=grid[0].map((_,c)=>runs(grid.map(r=>r[c])));
+ cols.forEach((v,c)=>board.append(clue("col",v,c===4?"divider-right":"")));
+ cells=[];
+ rows.forEach((v,r)=>{
+  board.append(clue("row",v,r===4?"divider-bottom":""));
+  cols.forEach((_,c)=>{
+   const b=document.createElement("button"),i=r*10+c;
+   b.className="cell"+(r===4?" divider-bottom":"")+(c===4?" divider-right":"");
+   b.onclick=()=>update(i,mode);
+   b.oncontextmenu=e=>{e.preventDefault();update(i,2);};
+   b.onkeydown=e=>{const delta={ArrowLeft:c>0?-1:0,ArrowRight:c<9?1:0,ArrowUp:r>0?-10:0,ArrowDown:r<9?10:0}[e.key];if(delta!==undefined){e.preventDefault();cells[i+delta].focus();}};
+   cells.push(b);renderMark(i);board.append(b);
+  });
+ });
+ el("shareBox").hidden=!solved();el("copyFallback").hidden=true;el("status").textContent=solved()?"Solved! 🐾":"";
+}
+el("check").onclick=()=>{
+ const good=solved();el("status").textContent=good?"Solved! 🐾":"Not quite yet. Check your filled squares.";
+ el("shareBox").hidden=!good;
+};
+el("share").onclick=async()=>{
+ const link=new URL(location.href);link.search="";link.hash="";link.searchParams.set("date",date);
+ const msg="OnlyNyans Daily · "+label(date)+" · Solved 🐾\n"+link.href;
+ try{await navigator.clipboard.writeText(msg);el("status").textContent="Solved! Link copied.";}
+ catch{const box=el("copyFallback");box.value=msg.replace("\n"," ");box.hidden=false;box.focus();box.select();el("status").textContent="Solved! Copy the selected text to share.";}
+};
+if(unlocked.length){
+ const select=el("date"),requested=new URL(location.href).searchParams.get("date");
+ unlocked.forEach(k=>select.add(new Option(label(k),k)));
+ select.value=unlocked.includes(requested)?requested:unlocked.at(-1);
+ select.onchange=()=>{const url=new URL(location.href);url.searchParams.set("date",select.value);history.replaceState(null,"",url);show(select.value);};
+ el("dates").hidden=false;el("game").hidden=false;
+ if(today>Object.keys(pack).at(-1))el("intro").textContent="The holiday run is complete. All seven puzzles are still here to play.";
+ show(select.value);
+}else el("intro").textContent="The first mystery puzzle opens December 24 at midnight Central.";
+</script></body></html>
